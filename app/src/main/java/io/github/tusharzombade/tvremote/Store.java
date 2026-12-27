@@ -5,38 +5,44 @@ import android.content.SharedPreferences;
 import java.io.File;
 import java.security.SecureRandom;
 import java.util.Arrays;
+import java.util.HashSet;
+import java.util.Set;
 
-/** PIN, sign-in token and photo folder. */
+/** The two allowed phones and the photo folder. */
 class Store {
     private final SharedPreferences p;
     private final Context c;
 
     Store(Context c) { this.c = c; p = c.getSharedPreferences("tv", Context.MODE_PRIVATE); }
 
-    String pin() { return get("pin", () -> String.format("%06d", new SecureRandom().nextInt(1000000))); }
+    static final int MAX_PHONES = 2;
 
-    String token() {
-        return get("token", () -> {
+    Set<String> phones() { return new HashSet<>(p.getStringSet("phones", new HashSet<>())); }
+
+    /** Gives a new phone one of the places, or null when both are taken. */
+    String join() {
+        synchronized (Store.class) {
+            Set<String> all = phones();
+            if (all.size() >= MAX_PHONES) return null;
             byte[] b = new byte[24];
             new SecureRandom().nextBytes(b);
             StringBuilder s = new StringBuilder();
             for (byte x : b) s.append(String.format("%02x", x));
+            all.add(s.toString());
+            p.edit().putStringSet("phones", all).commit();
             return s.toString();
-        });
-    }
-
-    private interface Make { String make(); }
-
-    private String get(String key, Make m) {
-        synchronized (Store.class) {
-            String v = p.getString(key, null);
-            if (v == null) { v = m.make(); p.edit().putString(key, v).commit(); }
-            return v;
         }
     }
 
-    boolean paired() { return p.getBoolean("paired", false); }
-    void setPaired(boolean v) { p.edit().putBoolean("paired", v).commit(); }
+    void leave(String id) {
+        synchronized (Store.class) {
+            Set<String> all = phones();
+            all.remove(id);
+            p.edit().putStringSet("phones", all).commit();
+        }
+    }
+
+    void forgetAll() { synchronized (Store.class) { p.edit().remove("phones").commit(); } }
 
     File dir() {
         File d = new File(c.getExternalFilesDir(null), "photos");

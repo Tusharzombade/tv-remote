@@ -31,7 +31,7 @@ import java.util.concurrent.Executors;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-/** The page the phone opens, and the requests its buttons send. Home network only, PIN protected. */
+/** The page the phone opens, and the requests its buttons send. Home network only, two phones at most. */
 class Web {
     static final int PORT = 8090;
     private static final int MAX_UPLOAD = 15 * 1024 * 1024, MAX_PHOTOS = 500;
@@ -49,14 +49,12 @@ class Web {
 
     private final Context c;
     private final Store store;
-    private final Remote remote;
+    private final Adb adb;
     private final ExecutorService pool = Executors.newFixedThreadPool(8);
     private ServerSocket server;
     private volatile boolean on;
-    private int wrong;
-    private long lockedUntil;
 
-    Web(Context c) { this.c = c; store = new Store(c); remote = new Remote(c); }
+    Web(Context c) { this.c = c; store = new Store(c); adb = new Adb(c); }
 
     void start() {
         on = true;
@@ -76,6 +74,7 @@ class Web {
         on = false;
         try { if (server != null) server.close(); } catch (IOException ignored) { }
         pool.shutdownNow();
+        adb.stop();
     }
 
     static String localIp() {
@@ -123,18 +122,33 @@ class Web {
         boolean post = first[0].equals("POST");
         String path = first[1].split("\\?")[0];
 
-        if (!post && path.equals("/")) { send(out, 200, "text/html; charset=utf-8", asset("remote.html"), null); return; }
+        if (!post && path.equals("/")) {
+            // The home-screen icon carries the phone's id, because it does not share cookies with the browser.
+            int q = first[1].indexOf("?k=");
+            String id = phone(q < 0 ? null : first[1].substring(q + 3));
+            send(out, 200, "text/html; charset=utf-8", asset("remote.html"), id == null ? null : setCookie(id));
+            return;
+        }
         if (!post && path.equals("/icon.png")) { send(out, 200, "image/png", png(c.getDrawable(R.drawable.icon), 192, 192), null); return; }
         if (!post && path.equals("/manifest.json")) {
-            send(out, 200, "application/manifest+json", ("{\"name\":\"TV Remote\",\"short_name\":\"TV Remote\",\"display\":\"standalone\",\"start_url\":\"/\","
+            send(out, 200, "application/manifest+json", ("{\"name\":\"TV Remote\",\"short_name\":\"TV Remote\",\"display\":\"standalone\","
                     + "\"background_color\":\"#0b1220\",\"theme_color\":\"#0b1220\",\"icons\":[{\"src\":\"/icon.png\",\"sizes\":\"192x192\",\"type\":\"image/png\"}]}")
                     .getBytes(StandardCharsets.UTF_8), null);
             return;
         }
         // Requests that change something must come from our own page.
         if (post && !"1".equals(head.get("x-tv"))) throw new Fail(403, "Not allowed");
-        if (post && path.equals("/api/login")) { login(new String(body(in, head, 64), StandardCharsets.UTF_8), out); return; }
-        if (!signedIn(head.get("cookie"))) throw new Fail(401, "Enter the PIN");
+        String me = phone(cookie(head.get("cookie")));
+        if (post && path.equals("/api/join")) {
+            if (me == null) {
+                if (!head.getOrDefault("user-agent", "").matches(".*(iPhone|Android|Mobile).*")) throw new Fail(403, "Open this page on a phone");
+                me = store.join();
+            }
+            if (me == null) throw new Fail(403, "Two phones are already connected. To change them, open TV Remote on the TV and choose Forget phones.");
+            json(out, 200, new JSONObject().put("id", me), setCookie(me));
+            return;
+        }
+        if (me == null) throw new Fail(401, "This phone is not connected");
 
         JSONObject ok = new JSONObject().put("ok", true);
         if (!post && path.equals("/api/state")) {
@@ -142,7 +156,7 @@ class Web {
             for (File f : store.photos()) p.put(f.getName());
             for (String n : new String[]{"youtube", "netflix", "prime", "hotstar"})
                 if (launch(APPS.get(n)) != null) a.put(n);
-            json(out, 200, ok.put("paired", store.paired()).put("photos", p).put("apps", a), null);
+            json(out, 200, ok.put("photos", p).put("apps", a), null);
         } else if (!post && path.startsWith("/photo/")) {
             Bitmap b = SlideView.load(photo(path.substring(7)), 360);
             if (b == null) throw new Fail(404, "Not found");
@@ -160,8 +174,7 @@ class Web {
         } else if (post && path.startsWith("/api/key/")) {
             Integer key = KEYS.get(path.substring(9));
             if (key == null) throw new Fail(404, "Unknown button");
-            if (!store.paired()) throw new Fail(409, "Pair the remote first");
-            remote.key(key);
+            adb.key(key);
             json(out, 200, ok, null);
         } else if (post && path.startsWith("/api/app/")) {
             Intent i = launch(APPS.get(path.substring(9)));
@@ -173,11 +186,8 @@ class Web {
         } else if (post && path.equals("/api/slideshow")) {
             c.startActivity(new Intent(c, SlideActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             json(out, 200, ok, null);
-        } else if (post && path.equals("/api/pair/start")) {
-            remote.pairStart();
-            json(out, 200, ok, null);
-        } else if (post && path.equals("/api/pair/finish")) {
-            remote.pairFinish(new String(body(in, head, 64), StandardCharsets.UTF_8).trim());
+        } else if (post && path.equals("/api/leave")) {
+            store.leave(me);
             json(out, 200, ok, null);
         } else if (post && path.equals("/api/photos")) {
             json(out, 200, ok.put("name", upload(body(in, head, MAX_UPLOAD))), null);
@@ -199,24 +209,20 @@ class Web {
         return next;
     }
 
-    private void login(String pin, OutputStream out) throws Exception {
-        synchronized (this) {
-            if (System.currentTimeMillis() < lockedUntil) throw new Fail(429, "Too many tries. Wait a minute.");
-            if (!same(pin.trim(), store.pin())) {
-                if (++wrong >= 5) { wrong = 0; lockedUntil = System.currentTimeMillis() + 60000; }
-                throw new Fail(401, "Wrong PIN");
-            }
-            wrong = 0;
-        }
-        json(out, 200, new JSONObject().put("ok", true),
-                "Set-Cookie: tv=" + store.token() + "; Path=/; Max-Age=31536000; HttpOnly; SameSite=Strict\r\n");
+    private String phone(String id) {
+        if (id != null) for (String x : store.phones()) if (same(x, id)) return x;
+        return null;
     }
 
-    private boolean signedIn(String cookies) {
-        if (cookies != null)
-            for (String x : cookies.split(";"))
-                if (x.trim().startsWith("tv=") && same(x.trim().substring(3), store.token())) return true;
-        return false;
+    private static String cookie(String head) {
+        if (head != null)
+            for (String x : head.split(";"))
+                if (x.trim().startsWith("tv=")) return x.trim().substring(3);
+        return null;
+    }
+
+    private static String setCookie(String id) {
+        return "Cache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nSet-Cookie: tv=" + id + "; Path=/; Max-Age=31536000; HttpOnly; SameSite=Strict\r\n";
     }
 
     private static boolean same(String a, String b) {

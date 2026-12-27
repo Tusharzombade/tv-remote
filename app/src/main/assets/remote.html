@@ -27,21 +27,14 @@ button:active{background:#2c4270}button:focus-visible{outline:3px solid #fca311}
 .grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:14px}
 .ph{position:relative;aspect-ratio:1}.ph img{width:100%;height:100%;object-fit:cover;border-radius:12px;background:#1a2740}
 .ph button{position:absolute;top:4px;right:4px;min-height:36px;width:36px;padding:0;border-radius:50%;background:#c62f3b}
-input[type=text]{width:100%;font-size:26px;letter-spacing:6px;text-align:center;padding:14px;border-radius:14px;border:1px solid #38507d;background:#121c30;color:inherit;margin:14px 0}
 #msg{position:fixed;left:16px;right:16px;bottom:calc(16px + env(safe-area-inset-bottom));background:#2c4270;padding:14px;border-radius:14px;text-align:center}
 </style>
 </head>
 <body><main>
 <section id="login" hidden>
   <h1>TV Remote</h1>
-  <p>Open the <b>TV Remote</b> app on the TV and type the PIN it shows.</p>
-  <form id="pinForm"><input id="pin" type="text" inputmode="numeric" maxlength="6" autocomplete="off" aria-label="PIN"><button class="main">Connect</button></form>
-</section>
-<section id="pair" hidden>
-  <h1>Pair the buttons</h1>
-  <p>Do this once. Press Start, then type the 6-character code that appears on the TV.</p>
-  <button class="main" id="pairStart">Start</button>
-  <form id="pairForm" hidden><input id="code" type="text" maxlength="6" autocomplete="off" autocapitalize="characters" aria-label="Code on the TV"><button class="main">Pair</button></form>
+  <p id="why"></p>
+  <button class="main" id="retry">Try again</button>
 </section>
 <section id="remote" hidden>
   <div class="top"><h1>TV Remote</h1>
@@ -76,14 +69,22 @@ async function call(path, body){
   try { r = await fetch(path, body === undefined ? {} : {method:'POST', headers:{'X-TV':'1'}, body}); }
   catch (e) { throw new Error('The TV is not answering. Is it on, and is the phone on the same Wi-Fi?'); }
   const j = await r.json().catch(() => ({}));
-  if (r.status === 401 && path !== '/api/login') show('login');
-  if (!r.ok) throw new Error(j.error || 'Something went wrong');
+  if (!r.ok) throw Object.assign(new Error(j.error || 'Something went wrong'), {code: r.status});
   return j;
 }
 const run = f => async e => { if (e && e.type === 'submit') e.preventDefault(); try { await f(e); } catch (x) { say(x.message); } };
 
 async function load(view){
-  const s = await call('/api/state');
+  let s;
+  try {
+    try { s = await call('/api/state'); }
+    catch (e) {
+      if (e.code !== 401) throw e;
+      const {id} = await call('/api/join', '');
+      history.replaceState(null, '', '/?k=' + id); // so Add to Home Screen keeps this phone's place
+      s = await call('/api/state');
+    }
+  } catch (e) { $('why').textContent = e.message; show('login'); return; }
   $('apps').replaceChildren(...s.apps.map(a => {
     const b = document.createElement('button'), i = document.createElement('img');
     i.src = '/logo/' + a; i.alt = names[a]; b.append(i);
@@ -98,7 +99,7 @@ async function load(view){
     d.append(i, b);
     return d;
   }));
-  show(view || (s.paired ? 'remote' : 'pair'));
+  show(view || 'remote');
 }
 
 const repeats = ['up','down','left','right','volup','voldown'];
@@ -111,11 +112,9 @@ for (const b of document.querySelectorAll('[data-key]')) {
   b.addEventListener('click', e => { if (e.detail === 0) press(); });
   b.addEventListener('contextmenu', e => e.preventDefault());
 }
-$('pinForm').onsubmit = run(async () => { await call('/api/login', $('pin').value); $('pin').value = ''; await load(); });
-$('pairStart').onclick = run(async () => { await call('/api/pair/start', ''); $('pairForm').hidden = false; $('code').focus(); });
-$('pairForm').onsubmit = run(async () => { await call('/api/pair/finish', $('code').value.trim()); say('Paired'); await load(); });
 for (const [id, way] of [['dim','down'], ['bright','up']])
   $(id).onclick = run(async () => say('Brightness ' + (await call('/api/bright/' + way, '')).level));
+$('retry').onclick = () => load();
 $('slide').onclick = run(() => call('/api/slideshow', ''));
 $('manage').onclick = () => show('photos');
 $('done').onclick = () => show('remote');

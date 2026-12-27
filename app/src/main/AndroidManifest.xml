@@ -26,7 +26,8 @@
         <activity android:name=".SlideActivity" android:exported="false"
             android:launchMode="singleTask"
             android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen" />
-        <service android:name=".TvService" android:exported="false" />
+        <service android:name=".TvService" android:exported="true"
+            android:permission="android.permission.DUMP" />
         <service android:name=".PhotoDream" android:exported="true"
             android:label="My photos"
             android:permission="android.permission.BIND_DREAM_SERVICE">
