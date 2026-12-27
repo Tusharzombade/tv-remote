@@ -19,8 +19,9 @@ import java.nio.file.Files;
 import java.security.KeyFactory;
 import java.security.KeyPairGenerator;
 import java.security.Signature;
-import java.security.interfaces.RSAPrivateCrtKey;
+import java.security.interfaces.RSAPrivateKey;
 import java.security.spec.PKCS8EncodedKeySpec;
+import java.security.spec.RSAKeyGenParameterSpec;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 
@@ -84,7 +85,7 @@ class Adb {
             s.setTcpNoDelay(true);
             s.setSoTimeout(90000);
             DataInputStream in = new DataInputStream(s.getInputStream());
-            RSAPrivateCrtKey key = key();
+            RSAPrivateKey key = key();
             boolean signed = false;
             send(s, CNXN, 0x01000000, 4096, text("host::"));
             while (true) {
@@ -150,25 +151,25 @@ class Adb {
         }
     }
 
-    private RSAPrivateCrtKey key() throws Exception {
+    private RSAPrivateKey key() throws Exception {
         File f = new File(c.getFilesDir(), "buttons.key");
         if (!f.exists()) {
             KeyPairGenerator g = KeyPairGenerator.getInstance("RSA");
-            g.initialize(2048);
+            g.initialize(new RSAKeyGenParameterSpec(2048, RSAKeyGenParameterSpec.F4));
             Files.write(f.toPath(), g.generateKeyPair().getPrivate().getEncoded());
         }
-        return (RSAPrivateCrtKey) KeyFactory.getInstance("RSA").generatePrivate(new PKCS8EncodedKeySpec(Files.readAllBytes(f.toPath())));
+        return (RSAPrivateKey) KeyFactory.getInstance("RSA").generatePrivate(new PKCS8EncodedKeySpec(Files.readAllBytes(f.toPath())));
     }
 
     /** Public key in the layout the TV expects. */
-    private static String publicKey(RSAPrivateCrtKey k) {
+    private static String publicKey(RSAPrivateKey k) {
         BigInteger n = k.getModulus(), word = BigInteger.ONE.shiftLeft(32);
         ByteArrayOutputStream o = new ByteArrayOutputStream();
         little(o, BigInteger.valueOf(64), 4);
         little(o, word.subtract(n.mod(word).modInverse(word)), 4);
         little(o, n, 256);
         little(o, BigInteger.ONE.shiftLeft(4096).mod(n), 256);
-        little(o, k.getPublicExponent(), 4);
+        little(o, RSAKeyGenParameterSpec.F4, 4);
         return Base64.encodeToString(o.toByteArray(), Base64.NO_WRAP);
     }
 
