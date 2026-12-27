@@ -27,6 +27,8 @@ button:active{background:#2c4270}button:focus-visible{outline:3px solid #fca311}
 .grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:14px}
 .ph{position:relative;aspect-ratio:1}.ph img{width:100%;height:100%;object-fit:cover;border-radius:12px;background:#1a2740}
 .ph button{position:absolute;top:4px;right:4px;min-height:36px;width:36px;padding:0;border-radius:50%;background:#c62f3b}
+.colors{display:grid;grid-template-columns:repeat(6,1fr);gap:8px;margin-top:10px}.colors button{padding:0;min-height:48px}
+.on{outline:3px solid #fca311;outline-offset:2px}.pick .ph button{display:none}
 #msg{overflow-wrap:anywhere;position:fixed;left:16px;right:16px;bottom:calc(16px + env(safe-area-inset-bottom));background:#2c4270;padding:14px;border-radius:14px;text-align:center}
 </style>
 </head>
@@ -50,9 +52,12 @@ button:active{background:#2c4270}button:focus-visible{outline:3px solid #fca311}
   <h2>Apps</h2><div class="apps" id="apps"></div>
   <h2>Photos</h2>
   <div class="row"><button id="slide" class="main">Start slideshow</button><button id="manage">Manage photos</button></div>
+  <h2>Home screen wallpaper</h2>
+  <div class="row"><button id="wallAll" data-wall="photos">Changing photos</button><button id="wallOne">One photo</button></div>
+  <div class="colors" id="colors"></div>
 </section>
 <section id="photos" hidden>
-  <div class="top"><h1>Photos on the TV</h1><button id="done">Done</button></div>
+  <div class="top"><h1 id="ptitle">Photos on the TV</h1><button id="done">Done</button></div>
   <button class="main" id="add">Add photos</button>
   <input id="files" type="file" accept="image/*" multiple hidden>
   <div class="grid" id="grid"></div>
@@ -61,7 +66,7 @@ button:active{background:#2c4270}button:focus-visible{outline:3px solid #fca311}
 </main>
 <script>
 const $ = id => document.getElementById(id), names = {youtube:'YouTube', netflix:'Netflix', prime:'Prime Video', hotstar:'Hotstar'};
-let timer;
+let timer, pick = false;
 function show(id){ for (const s of document.querySelectorAll('section')) s.hidden = s.id !== id; }
 function say(t, keep){ $('msg').textContent = t; $('msg').hidden = !t; clearTimeout(timer); if (t && !keep) timer = setTimeout(() => $('msg').hidden = true, 3500); }
 async function call(path, body){
@@ -96,9 +101,18 @@ async function load(view){
     d.className = 'ph'; i.loading = 'lazy'; i.src = '/photo/' + n; i.alt = 'Photo';
     b.textContent = '\u00d7'; b.setAttribute('aria-label', 'Delete photo');
     b.onclick = run(async () => { if (confirm('Delete this photo from the TV?')) { await call('/api/delete/' + n, ''); d.remove(); } });
+    i.onclick = run(async () => { if (pick) { await wall('photo:' + n); show('remote'); } });
     d.append(i, b);
     return d;
   }));
+  $('colors').replaceChildren(...s.colors.map((c, i) => {
+    const b = document.createElement('button');
+    b.dataset.wall = 'g:' + i; b.setAttribute('aria-label', 'Colour ' + (i + 1));
+    b.style.background = 'linear-gradient(135deg,' + c.join() + ')';
+    b.onclick = run(() => wall('g:' + i));
+    return b;
+  }));
+  mark(s.wall);
   show(view || 'remote');
 }
 
@@ -116,7 +130,15 @@ for (const [id, way] of [['dim','down'], ['bright','up']])
   $(id).onclick = run(async () => say('Brightness ' + (await call('/api/bright/' + way, '')).level));
 $('retry').onclick = () => load();
 $('slide').onclick = run(() => call('/api/slideshow', ''));
-$('manage').onclick = () => show('photos');
+function photos(p){ pick = p; $('photos').classList.toggle('pick', p); $('ptitle').textContent = p ? 'Tap a photo for the wallpaper' : 'Photos on the TV'; show('photos'); }
+function mark(w){
+  for (const b of document.querySelectorAll('[data-wall]')) b.classList.toggle('on', b.dataset.wall === w);
+  $('wallOne').classList.toggle('on', w.startsWith('photo:'));
+}
+async function wall(w){ mark((await call('/api/wall', w)).wall); say('Wallpaper changed'); }
+$('wallAll').onclick = run(() => wall('photos'));
+$('wallOne').onclick = () => photos(true);
+$('manage').onclick = () => photos(false);
 $('done').onclick = () => show('remote');
 $('add').onclick = () => $('files').click();
 $('files').onchange = run(async () => {

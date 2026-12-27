@@ -10,7 +10,7 @@ public class SlideActivity extends Activity {
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        v = new SlideView(this);
+        v = new SlideView(this, false);
         setContentView(v);
     }
     @Override protected void onStart() { super.onStart(); v.start(); }

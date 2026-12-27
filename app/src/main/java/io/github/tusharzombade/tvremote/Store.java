@@ -16,6 +16,24 @@ class Store {
     Store(Context c) { this.c = c; p = c.getSharedPreferences("tv", Context.MODE_PRIVATE); }
 
     static final int MAX_PHONES = 2;
+    static final int[][] COLORS = {{0xFF0B1F3A, 0xFF1F6F8B}, {0xFF2B1055, 0xFF7597DE}, {0xFF3A1C1C, 0xFFD76D47},
+            {0xFF0F3D2E, 0xFF5FA777}, {0xFF232526, 0xFF5B6467}, {0xFF000000, 0xFF14213D}};
+
+    SharedPreferences prefs() { return p; }
+
+    /** Home screen wallpaper: "photos" (changing), "photo:name.jpg" or "g:number" (a colour). */
+    String wall() {
+        String w = p.getString("wall", "photos");
+        if (w.startsWith("photo:") && !new File(dir(), w.substring(6)).isFile()) w = "photos";
+        return w.equals("photos") && photos().length == 0 ? "g:0" : w;
+    }
+
+    boolean setWall(String w) {
+        boolean ok = w.equals("photos") || w.matches("g:[0-" + (COLORS.length - 1) + "]")
+                || w.startsWith("photo:") && validName(w.substring(6)) && new File(dir(), w.substring(6)).isFile();
+        if (ok) p.edit().putString("wall", w).commit();
+        return ok;
+    }
 
     Set<String> phones() { return new HashSet<>(p.getStringSet("phones", new HashSet<>())); }
 

@@ -10,7 +10,7 @@ public class PhotoDream extends DreamService {
         super.onAttachedToWindow();
         setFullscreen(true);
         setInteractive(false);
-        v = new SlideView(this);
+        v = new SlideView(this, false);
         setContentView(v);
     }
     @Override public void onDreamingStarted() { super.onDreamingStarted(); v.start(); }

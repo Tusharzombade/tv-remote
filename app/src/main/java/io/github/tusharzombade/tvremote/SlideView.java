@@ -15,9 +15,10 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 
-/** Full-screen photos, changing every 10 seconds in random order. */
+/** Full-screen photos in random order: slideshow, or slower and edge to edge behind the home screen. */
 class SlideView extends FrameLayout {
-    private static final long EACH_MS = 10000;
+    private final long each;
+    private int run;
     private final Handler h = new Handler(Looper.getMainLooper());
     private final ImageView[] v = new ImageView[2];
     private final TextView note;
@@ -25,12 +26,13 @@ class SlideView extends FrameLayout {
     private int top;
     private boolean running;
 
-    SlideView(Context c) {
+    SlideView(Context c, boolean home) {
         super(c);
+        each = home ? 30000 : 10000;
         setBackgroundColor(0xFF000000);
         for (int i = 0; i < 2; i++) {
             v[i] = new ImageView(c);
-            v[i].setScaleType(ImageView.ScaleType.FIT_CENTER);
+            v[i].setScaleType(home ? ImageView.ScaleType.CENTER_CROP : ImageView.ScaleType.FIT_CENTER);
             v[i].setAlpha(0f);
             addView(v[i], new LayoutParams(-1, -1));
         }
@@ -39,10 +41,17 @@ class SlideView extends FrameLayout {
         note.setTextColor(0xFFFFFFFF);
         note.setGravity(Gravity.CENTER);
         addView(note, new LayoutParams(-1, -1));
+        if (!home) Info.add(this);
     }
 
     void start() { if (!running) { running = true; next(); } }
-    void stop() { running = false; h.removeCallbacksAndMessages(null); }
+    void stop() {
+        running = false;
+        run++;
+        h.removeCallbacksAndMessages(null);
+        queue.clear();
+        for (ImageView i : v) { i.animate().cancel(); i.setAlpha(0f); i.setImageDrawable(null); }
+    }
 
     private void next() {
         if (!running) return;
@@ -52,13 +61,14 @@ class SlideView extends FrameLayout {
         }
         if (queue.isEmpty()) {
             note.setText("No photos yet. Add some from your phone.");
-            h.postDelayed(this::next, EACH_MS);
+            h.postDelayed(this::next, each);
             return;
         }
         File f = queue.remove(0);
+        int mine = run;
         new Thread(() -> {
             Bitmap b = load(f, 1920);
-            h.post(() -> show(b));
+            h.post(() -> { if (mine == run) show(b); });
         }).start();
     }
 
@@ -71,7 +81,7 @@ class SlideView extends FrameLayout {
         v[n].animate().alpha(1f).setDuration(1200);
         v[top].animate().alpha(0f).setDuration(1200);
         top = n;
-        h.postDelayed(this::next, EACH_MS);
+        h.postDelayed(this::next, each);
     }
 
     static Bitmap load(File f, int max) {

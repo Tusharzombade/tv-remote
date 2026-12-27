@@ -2,7 +2,6 @@ package io.github.tusharzombade.tvremote;
 
 import android.content.Context;
 import android.content.Intent;
-import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
@@ -36,15 +35,10 @@ class Web {
     static final int PORT = 8090;
     private static final int MAX_UPLOAD = 15 * 1024 * 1024, MAX_PHOTOS = 500;
     private static final Map<String, Integer> KEYS = new HashMap<>();
-    private static final Map<String, String> APPS = new HashMap<>();
     static {
         KEYS.put("up", 19); KEYS.put("down", 20); KEYS.put("left", 21); KEYS.put("right", 22); KEYS.put("ok", 23);
         KEYS.put("home", 3); KEYS.put("back", 4); KEYS.put("power", 26); KEYS.put("play", 85);
         KEYS.put("volup", 24); KEYS.put("voldown", 25); KEYS.put("mute", 164);
-        APPS.put("youtube", "com.google.android.youtube.tv");
-        APPS.put("netflix", "com.netflix.ninja");
-        APPS.put("prime", "com.amazon.amazonvideo.livingroom");
-        APPS.put("hotstar", "in.startv.hotstar");
     }
 
     private final Context c;
@@ -154,9 +148,12 @@ class Web {
         if (!post && path.equals("/api/state")) {
             JSONArray p = new JSONArray(), a = new JSONArray();
             for (File f : store.photos()) p.put(f.getName());
-            for (String n : new String[]{"youtube", "netflix", "prime", "hotstar"})
-                if (launch(APPS.get(n)) != null) a.put(n);
-            json(out, 200, ok.put("photos", p).put("apps", a), null);
+            for (String n : Apps.MAIN.keySet())
+                if (Apps.launch(c, Apps.MAIN.get(n)) != null) a.put(n);
+            JSONArray colors = new JSONArray();
+            for (int[] x : Store.COLORS)
+                colors.put(new JSONArray().put(String.format("#%06x", x[0] & 0xFFFFFF)).put(String.format("#%06x", x[1] & 0xFFFFFF)));
+            json(out, 200, ok.put("photos", p).put("apps", a).put("wall", store.wall()).put("colors", colors), null);
         } else if (!post && path.startsWith("/photo/")) {
             Bitmap b = SlideView.load(photo(path.substring(7)), 360);
             if (b == null) throw new Fail(404, "Not found");
@@ -164,20 +161,18 @@ class Web {
             b.compress(Bitmap.CompressFormat.JPEG, 80, o);
             send(out, 200, "image/jpeg", o.toByteArray(), "Cache-Control: private, max-age=86400\r\n");
         } else if (!post && path.startsWith("/logo/")) {
-            Intent i = launch(APPS.get(path.substring(6)));
+            Intent i = Apps.launch(c, Apps.MAIN.get(path.substring(6)));
             if (i == null) throw new Fail(404, "Not installed");
-            PackageManager pm = c.getPackageManager();
-            Drawable d = pm.getActivityBanner(i);
-            if (d == null) d = pm.getApplicationBanner(i.getPackage() != null ? i.getPackage() : i.getComponent().getPackageName());
+            Drawable d = Apps.banner(c, i);
             if (d != null) send(out, 200, "image/png", png(d, 320, 180), "Cache-Control: private, max-age=86400\r\n");
-            else send(out, 200, "image/png", png(pm.getActivityIcon(i), 180, 180), "Cache-Control: private, max-age=86400\r\n");
+            else send(out, 200, "image/png", png(c.getPackageManager().getActivityIcon(i), 180, 180), "Cache-Control: private, max-age=86400\r\n");
         } else if (post && path.startsWith("/api/key/")) {
             Integer key = KEYS.get(path.substring(9));
             if (key == null) throw new Fail(404, "Unknown button");
             adb.key(key);
             json(out, 200, ok, null);
         } else if (post && path.startsWith("/api/app/")) {
-            Intent i = launch(APPS.get(path.substring(9)));
+            Intent i = Apps.launch(c, Apps.MAIN.get(path.substring(9)));
             if (i == null) throw new Fail(404, "That app is not on the TV");
             c.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             json(out, 200, ok, null);
@@ -186,6 +181,9 @@ class Web {
         } else if (post && path.equals("/api/slideshow")) {
             c.startActivity(new Intent(c, SlideActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             json(out, 200, ok, null);
+        } else if (post && path.equals("/api/wall")) {
+            if (!store.setWall(new String(body(in, head, 100), StandardCharsets.UTF_8))) throw new Fail(400, "That wallpaper is not available");
+            json(out, 200, ok.put("wall", store.wall()), null);
         } else if (post && path.equals("/api/leave")) {
             store.leave(me);
             json(out, 200, ok, null);
@@ -227,12 +225,6 @@ class Web {
 
     private static boolean same(String a, String b) {
         return MessageDigest.isEqual(a.getBytes(StandardCharsets.UTF_8), b.getBytes(StandardCharsets.UTF_8));
-    }
-
-    private Intent launch(String pkg) {
-        if (pkg == null) return null;
-        Intent i = c.getPackageManager().getLeanbackLaunchIntentForPackage(pkg);
-        return i != null ? i : c.getPackageManager().getLaunchIntentForPackage(pkg);
     }
 
     private File photo(String name) throws Fail {
