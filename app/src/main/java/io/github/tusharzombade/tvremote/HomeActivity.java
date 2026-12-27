@@ -40,7 +40,6 @@ public class HomeActivity extends Activity {
         FrameLayout root = new FrameLayout(this);
         slides = new SlideView(this, true);
         still = new ImageView(this);
-        still.setScaleType(ImageView.ScaleType.CENTER_CROP);
         View shade = new View(this);
         shade.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
                 new int[]{0xA6000000, 0x1A000000, 0xB3000000}));
@@ -85,7 +84,7 @@ public class HomeActivity extends Activity {
             File f = new File(store.dir(), w.substring(6));
             new Thread(() -> {
                 Bitmap b = SlideView.load(f, 1920);
-                runOnUiThread(() -> { if (visible && w.equals(store.wall())) still.setImageBitmap(b); });
+                runOnUiThread(() -> { if (b != null && visible && w.equals(store.wall())) SlideView.put(still, b, true); });
             }).start();
         } else if (w.startsWith("g:")) {
             still.setBackground(new GradientDrawable(GradientDrawable.Orientation.TL_BR, Store.COLORS[w.charAt(2) - '0']));

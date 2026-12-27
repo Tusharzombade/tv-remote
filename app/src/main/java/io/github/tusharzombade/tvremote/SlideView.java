@@ -3,6 +3,7 @@ package io.github.tusharzombade.tvremote;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.drawable.BitmapDrawable;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.Gravity;
@@ -18,6 +19,7 @@ import java.util.List;
 /** Full-screen photos in random order: slideshow, or slower and edge to edge behind the home screen. */
 class SlideView extends FrameLayout {
     private final long each;
+    private final boolean home;
     private int run;
     private final Handler h = new Handler(Looper.getMainLooper());
     private final ImageView[] v = new ImageView[2];
@@ -28,11 +30,11 @@ class SlideView extends FrameLayout {
 
     SlideView(Context c, boolean home) {
         super(c);
+        this.home = home;
         each = home ? 30000 : 10000;
         setBackgroundColor(0xFF000000);
         for (int i = 0; i < 2; i++) {
             v[i] = new ImageView(c);
-            v[i].setScaleType(home ? ImageView.ScaleType.CENTER_CROP : ImageView.ScaleType.FIT_CENTER);
             v[i].setAlpha(0f);
             addView(v[i], new LayoutParams(-1, -1));
         }
@@ -50,7 +52,7 @@ class SlideView extends FrameLayout {
         run++;
         h.removeCallbacksAndMessages(null);
         queue.clear();
-        for (ImageView i : v) { i.animate().cancel(); i.setAlpha(0f); i.setImageDrawable(null); }
+        for (ImageView i : v) { i.animate().cancel(); i.setAlpha(0f); i.setImageDrawable(null); i.setBackground(null); }
     }
 
     private void next() {
@@ -77,11 +79,19 @@ class SlideView extends FrameLayout {
         if (b == null) { h.postDelayed(this::next, 500); return; }
         note.setText("");
         int n = 1 - top;
-        v[n].setImageBitmap(b);
+        put(v[n], b, home);
         v[n].animate().alpha(1f).setDuration(1200);
         v[top].animate().alpha(0f).setDuration(1200);
         top = n;
         h.postDelayed(this::next, each);
+    }
+
+    /** Behind the home screen, wide photos fill the screen; tall ones stay whole on a blurred copy of themselves. */
+    static void put(ImageView i, Bitmap b, boolean home) {
+        boolean tall = b.getHeight() > b.getWidth();
+        i.setScaleType(home && !tall ? ImageView.ScaleType.CENTER_CROP : ImageView.ScaleType.FIT_CENTER);
+        i.setBackground(home && tall ? new BitmapDrawable(i.getResources(), Bitmap.createScaledBitmap(b, 12, 16, true)) : null);
+        i.setImageBitmap(b);
     }
 
     static Bitmap load(File f, int max) {
