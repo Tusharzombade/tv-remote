@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0b1220">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="/manifest.json"><link rel="apple-touch-icon" href="/icon.png">
+<title>TV Remote</title>
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;background:#0b1220;color:#eef2fa;font:16px system-ui,sans-serif;touch-action:manipulation}
+main{max-width:420px;margin:auto;padding:max(18px,env(safe-area-inset-top)) 18px calc(24px + env(safe-area-inset-bottom))}
+[hidden]{display:none!important}
+h1{font-size:20px;margin:0}h2{font-size:14px;font-weight:600;color:#9fb0cc;margin:24px 0 10px}
+button{font:inherit;font-weight:600;color:inherit;background:#1a2740;border:0;border-radius:16px;min-height:54px;padding:0 14px;cursor:pointer;user-select:none;-webkit-user-select:none}
+button:active{background:#2c4270}button:focus-visible{outline:3px solid #fca311}
+.row{display:flex;gap:10px}.row>*{flex:1}.top{display:flex;justify-content:space-between;align-items:center;margin-bottom:18px}
+.power{background:#c62f3b;width:58px;height:58px;border-radius:50%;padding:0}
+.power svg{width:26px;display:block;margin:auto}
+.pad{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;width:270px;margin:20px auto;touch-action:none}
+.pad button{height:82px;font-size:24px}.pad .ok{background:#fca311;color:#14213d;border-radius:50%;font-size:20px}
+.apps{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.apps button{height:88px;padding:0;overflow:hidden}.apps img{width:100%;height:100%;object-fit:contain;display:block;pointer-events:none}
+.main{background:#fca311;color:#14213d;width:100%}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:14px}
+.ph{position:relative;aspect-ratio:1}.ph img{width:100%;height:100%;object-fit:cover;border-radius:12px;background:#1a2740}
+.ph button{position:absolute;top:4px;right:4px;min-height:36px;width:36px;padding:0;border-radius:50%;background:#c62f3b}
+input[type=text]{width:100%;font-size:26px;letter-spacing:6px;text-align:center;padding:14px;border-radius:14px;border:1px solid #38507d;background:#121c30;color:inherit;margin:14px 0}
+#msg{position:fixed;left:16px;right:16px;bottom:calc(16px + env(safe-area-inset-bottom));background:#2c4270;padding:14px;border-radius:14px;text-align:center}
+</style>
+</head>
+<body><main>
+<section id="login" hidden>
+  <h1>TV Remote</h1>
+  <p>Open the <b>TV Remote</b> app on the TV and type the PIN it shows.</p>
+  <form id="pinForm"><input id="pin" type="text" inputmode="numeric" maxlength="6" autocomplete="off" aria-label="PIN"><button class="main">Connect</button></form>
+</section>
+<section id="pair" hidden>
+  <h1>Pair the buttons</h1>
+  <p>Do this once. Press Start, then type the 6-character code that appears on the TV.</p>
+  <button class="main" id="pairStart">Start</button>
+  <form id="pairForm" hidden><input id="code" type="text" maxlength="6" autocomplete="off" autocapitalize="characters" aria-label="Code on the TV"><button class="main">Pair</button></form>
+</section>
+<section id="remote" hidden>
+  <div class="top"><h1>TV Remote</h1>
+    <button class="power" data-key="power" aria-label="Power"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round"><path d="M12 3v9M6.3 7a8 8 0 1 0 11.4 0"/></svg></button></div>
+  <div class="pad">
+    <span></span><button data-key="up" aria-label="Up">&#9650;</button><span></span>
+    <button data-key="left" aria-label="Left">&#9664;</button><button class="ok" data-key="ok">OK</button><button data-key="right" aria-label="Right">&#9654;</button>
+    <span></span><button data-key="down" aria-label="Down">&#9660;</button><span></span>
+  </div>
+  <div class="row"><button data-key="back">Back</button><button data-key="home">Home</button><button data-key="play">Play / Pause</button></div>
+  <div class="row" style="margin-top:10px"><button data-key="voldown">Vol &minus;</button><button data-key="mute">Mute</button><button data-key="volup">Vol +</button></div>
+  <div class="row" style="margin-top:10px"><button id="dim">Dimmer</button><button id="bright">Brighter</button></div>
+  <h2>Apps</h2><div class="apps" id="apps"></div>
+  <h2>Photos</h2>
+  <div class="row"><button id="slide" class="main">Start slideshow</button><button id="manage">Manage photos</button></div>
+</section>
+<section id="photos" hidden>
+  <div class="top"><h1>Photos on the TV</h1><button id="done">Done</button></div>
+  <button class="main" id="add">Add photos</button>
+  <input id="files" type="file" accept="image/*" multiple hidden>
+  <div class="grid" id="grid"></div>
+</section>
+<div id="msg" role="status" hidden></div>
+</main>
+<script>
+const $ = id => document.getElementById(id), names = {youtube:'YouTube', netflix:'Netflix', prime:'Prime Video', hotstar:'Hotstar'};
+let timer;
+function show(id){ for (const s of document.querySelectorAll('section')) s.hidden = s.id !== id; }
+function say(t, keep){ $('msg').textContent = t; $('msg').hidden = !t; clearTimeout(timer); if (t && !keep) timer = setTimeout(() => $('msg').hidden = true, 3500); }
+async function call(path, body){
+  let r;
+  try { r = await fetch(path, body === undefined ? {} : {method:'POST', headers:{'X-TV':'1'}, body}); }
+  catch (e) { throw new Error('The TV is not answering. Is it on, and is the phone on the same Wi-Fi?'); }
+  const j = await r.json().catch(() => ({}));
+  if (r.status === 401 && path !== '/api/login') show('login');
+  if (!r.ok) throw new Error(j.error || 'Something went wrong');
+  return j;
+}
+const run = f => async e => { if (e && e.type === 'submit') e.preventDefault(); try { await f(e); } catch (x) { say(x.message); } };
+
+async function load(view){
+  const s = await call('/api/state');
+  $('apps').replaceChildren(...s.apps.map(a => {
+    const b = document.createElement('button'), i = document.createElement('img');
+    i.src = '/logo/' + a; i.alt = names[a]; b.append(i);
+    b.onclick = run(() => call('/api/app/' + a, ''));
+    return b;
+  }));
+  $('grid').replaceChildren(...s.photos.map(n => {
+    const d = document.createElement('div'), i = document.createElement('img'), b = document.createElement('button');
+    d.className = 'ph'; i.loading = 'lazy'; i.src = '/photo/' + n; i.alt = 'Photo';
+    b.textContent = '\u00d7'; b.setAttribute('aria-label', 'Delete photo');
+    b.onclick = run(async () => { if (confirm('Delete this photo from the TV?')) { await call('/api/delete/' + n, ''); d.remove(); } });
+    d.append(i, b);
+    return d;
+  }));
+  show(view || (s.paired ? 'remote' : 'pair'));
+}
+
+const repeats = ['up','down','left','right','volup','voldown'];
+for (const b of document.querySelectorAll('[data-key]')) {
+  let held, busy = false;
+  const press = run(async () => { if (busy) return; busy = true; try { await call('/api/key/' + b.dataset.key, ''); } finally { busy = false; } });
+  const stop = () => { clearTimeout(held); clearInterval(held); };
+  b.addEventListener('pointerdown', () => { stop(); press(); if (repeats.includes(b.dataset.key)) held = setTimeout(() => held = setInterval(press, 160), 450); });
+  for (const e of ['pointerup','pointercancel','pointerleave']) b.addEventListener(e, stop);
+  b.addEventListener('click', e => { if (e.detail === 0) press(); });
+  b.addEventListener('contextmenu', e => e.preventDefault());
+}
+$('pinForm').onsubmit = run(async () => { await call('/api/login', $('pin').value); $('pin').value = ''; await load(); });
+$('pairStart').onclick = run(async () => { await call('/api/pair/start', ''); $('pairForm').hidden = false; $('code').focus(); });
+$('pairForm').onsubmit = run(async () => { await call('/api/pair/finish', $('code').value.trim()); say('Paired'); await load(); });
+for (const [id, way] of [['dim','down'], ['bright','up']])
+  $(id).onclick = run(async () => say('Brightness ' + (await call('/api/bright/' + way, '')).level));
+$('slide').onclick = run(() => call('/api/slideshow', ''));
+$('manage').onclick = () => show('photos');
+$('done').onclick = () => show('remote');
+$('add').onclick = () => $('files').click();
+$('files').onchange = run(async () => {
+  const f = [...$('files').files]; $('files').value = '';
+  let good = 0;
+  for (const [i, x] of f.entries()) {
+    say('Adding ' + (i + 1) + ' of ' + f.length, true);
+    try { await call('/api/photos', await shrink(x)); good++; } catch (e) { console.warn(e); }
+  }
+  await load('photos');
+  say(good === f.length ? good + ' added' : good + ' of ' + f.length + ' added. The others could not be read or sent.');
+});
+// Resize to TV size and turn any phone format into JPEG before sending.
+async function shrink(file){
+  const url = URL.createObjectURL(file);
+  try {
+    const i = new Image(); i.src = url; await i.decode();
+    const k = Math.min(1, 1920 / Math.max(i.naturalWidth, i.naturalHeight)), c = document.createElement('canvas');
+    c.width = Math.round(i.naturalWidth * k); c.height = Math.round(i.naturalHeight * k);
+    c.getContext('2d').drawImage(i, 0, 0, c.width, c.height);
+    return await new Promise((ok, no) => c.toBlob(b => b ? ok(b) : no(new Error('Could not read photo')), 'image/jpeg', 0.88));
+  } finally { URL.revokeObjectURL(url); }
+}
+run(() => load())();
+</script>
+</body></html>
